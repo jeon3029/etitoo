@@ -1,0 +1,226 @@
+import { env } from "cloudflare:workers";
+import { eq } from "drizzle-orm";
+import { beforeEach, describe, expect, it } from "vitest";
+import { isReaderTokenValid } from "~/lib/token";
+import { recentAccessLogs, purgeOldAccessLogs, logAccess } from "~/server/access-log.server";
+import { getDb } from "~/server/db.server";
+import {
+  attemptUnlock,
+  changeReadingKey,
+  createReading,
+  findReadingById,
+  reissueSlug,
+  softDeleteReading,
+  toPublicReading,
+  unlockReading,
+  updateReading,
+  type ReadingFields,
+} from "~/server/readings.server";
+import { readings, type Reading } from "~/server/schema";
+
+const db = getDb(env.DB);
+const secret = env.SESSION_SECRET;
+const meta = { ipHash: "iphash", userAgent: "vitest" };
+const now = new Date("2026-12-01T00:00:00.000Z");
+const later = (minutes: number) => new Date(now.getTime() + minutes * 60_000);
+
+function fields(overrides: Partial<ReadingFields> = {}): ReadingFields {
+  return {
+    customerName: "홍길동",
+    orderNo: "ORD-1",
+    adminMemo: "비밀 메모",
+    title: "",
+    contentMd: "# 본문",
+    keyHint: "생년월일",
+    status: "published",
+    expiresAt: null,
+    ...overrides,
+  };
+}
+
+async function make(
+  overrides: Partial<ReadingFields> = {},
+  key: { keyType: "birthdate" | "name" | "custom"; rawKey: string } = {
+    keyType: "birthdate",
+    rawKey: "1990-01-01",
+  },
+): Promise<Reading> {
+  return createReading(db, fields(overrides), key, now);
+}
+
+const unlock = (slug: string, key: string, at = now) =>
+  attemptUnlock({ db, secret }, slug, key, meta, at);
+
+describe("풀이 생성", () => {
+  it("slug 10자, 제목 기본값, 키 원문은 저장하지 않음", async () => {
+    const r = await make();
+    expect(r.slug).toMatch(/^[A-Za-z0-9]{10}$/);
+    expect(r.title).toBe("홍길동님의 사주풀이");
+    expect(r.keyHash.startsWith("pbkdf2$100000$")).toBe(true);
+    expect(JSON.stringify(r)).not.toContain("19900101");
+    expect(r.publishedAt).toBe(now.toISOString());
+  });
+
+  it("생년월일이 유효하지 않으면 거부", async () => {
+    await expect(make({}, { keyType: "birthdate", rawKey: "1990-02-30" })).rejects.toThrow(/8자리/);
+  });
+
+  it("고객용 필드는 허용 목록만", async () => {
+    const r = await make();
+    expect(Object.keys(toPublicReading(r)).sort()).toEqual(["contentMd", "customerName", "title"]);
+  });
+});
+
+describe("키 검증", () => {
+  it("생년월일 키: 1990-01-01, 1990.01.01, 19900101, 1990 01 01 모두 열린다", async () => {
+    const r = await make();
+    for (const key of ["1990-01-01", "1990.01.01", "19900101", "1990 01 01"]) {
+      const res = await unlock(r.slug, key);
+      expect(res.kind).toBe("ok");
+    }
+  });
+
+  it("이름 키: 홍 길동 = 홍길동", async () => {
+    const r = await make({}, { keyType: "name", rawKey: "홍길동" });
+    expect((await unlock(r.slug, "홍 길동")).kind).toBe("ok");
+    expect((await unlock(r.slug, "홍길동")).kind).toBe("ok");
+  });
+
+  it("발급된 쿠키 토큰은 이 풀이에만 유효", async () => {
+    const a = await make();
+    const b = await make();
+    const res = await unlock(a.slug, "19900101");
+    if (res.kind !== "ok") throw new Error("unlock failed");
+    expect(await isReaderTokenValid(res.token, a, secret, now)).toBe(true);
+    expect(await isReaderTokenValid(res.token, b, secret, now)).toBe(false);
+  });
+
+  it("틀리면 남은 횟수를 알려주고, 5회째에 15분 잠금", async () => {
+    const r = await make();
+    for (let i = 1; i <= 4; i++) {
+      expect(await unlock(r.slug, "20000101")).toEqual({ kind: "wrong", remaining: 5 - i });
+    }
+    expect(await unlock(r.slug, "20000101")).toEqual({ kind: "locked", minutes: 15 });
+    const row = await findReadingById(db, r.id);
+    expect(row?.failedCount).toBe(0);
+    expect(row?.lockedUntil).toBe(later(15).toISOString());
+  });
+
+  it("잠긴 동안에는 맞는 키도 거부, 15분 뒤에는 열림", async () => {
+    const r = await make();
+    for (let i = 0; i < 5; i++) await unlock(r.slug, "20000101");
+    expect((await unlock(r.slug, "19900101", later(1))).kind).toBe("locked");
+    expect((await unlock(r.slug, "19900101", later(14))).kind).toBe("locked");
+    expect((await unlock(r.slug, "19900101", later(15))).kind).toBe("ok");
+  });
+
+  it("성공하면 실패 횟수 초기화", async () => {
+    const r = await make();
+    await unlock(r.slug, "20000101");
+    await unlock(r.slug, "20000101");
+    expect((await findReadingById(db, r.id))?.failedCount).toBe(2);
+    await unlock(r.slug, "19900101");
+    expect((await findReadingById(db, r.id))?.failedCount).toBe(0);
+    expect(await unlock(r.slug, "20000101")).toEqual({ kind: "wrong", remaining: 4 });
+  });
+
+  it("동시에 실패해도 횟수가 빠지지 않는다", async () => {
+    const r = await make();
+    const results = await Promise.all(Array.from({ length: 5 }, () => unlock(r.slug, "20000101")));
+    expect(results.filter((x) => x.kind === "locked")).toHaveLength(1);
+    expect((await findReadingById(db, r.id))?.lockedUntil).not.toBeNull();
+  });
+
+  it("관리자가 잠금을 풀 수 있다", async () => {
+    const r = await make();
+    for (let i = 0; i < 5; i++) await unlock(r.slug, "20000101");
+    await unlockReading(db, r.id, later(1));
+    expect((await unlock(r.slug, "19900101", later(2))).kind).toBe("ok");
+  });
+
+  it("열람 기록: 실패, 잠금, 성공", async () => {
+    const r = await make();
+    for (let i = 0; i < 5; i++) await unlock(r.slug, "20000101");
+    await unlockReading(db, r.id, now);
+    await unlock(r.slug, "19900101");
+    const events = (await recentAccessLogs(db, r.id)).map((l) => l.event);
+    expect(events.filter((e) => e === "unlock_fail")).toHaveLength(5);
+    expect(events.filter((e) => e === "locked")).toHaveLength(1);
+    expect(events.filter((e) => e === "unlock_ok")).toHaveLength(1);
+  });
+});
+
+describe("접근 불가", () => {
+  it.each([
+    ["draft", { status: "draft" as const }],
+    ["hidden", { status: "hidden" as const }],
+    ["expired", { expiresAt: "2026-11-30T00:00:00.000Z" }],
+  ])("%s는 맞는 키여도 unavailable", async (_label, overrides) => {
+    const r = await make(overrides);
+    expect(await unlock(r.slug, "19900101")).toEqual({ kind: "unavailable" });
+  });
+
+  it("삭제된 풀이", async () => {
+    const r = await make();
+    await softDeleteReading(db, r.id, now);
+    expect(await unlock(r.slug, "19900101")).toEqual({ kind: "unavailable" });
+  });
+
+  it("없는 slug와 형식이 틀린 slug", async () => {
+    expect(await unlock("ZZZZZZZZZZ", "19900101")).toEqual({ kind: "unavailable" });
+    expect(await unlock("../etc", "19900101")).toEqual({ kind: "unavailable" });
+  });
+});
+
+describe("키 변경과 링크 재발급", () => {
+  it("키를 바꾸면 session_version이 올라 기존 토큰이 무효", async () => {
+    const r = await make();
+    const res = await unlock(r.slug, "19900101");
+    if (res.kind !== "ok") throw new Error();
+    await changeReadingKey(db, r.id, { keyType: "name", rawKey: "홍길동", keyHint: "이름" }, now);
+    const after = (await findReadingById(db, r.id))!;
+    expect(after.sessionVersion).toBe(2);
+    expect(await isReaderTokenValid(res.token, after, secret, now)).toBe(false);
+    expect((await unlock(r.slug, "19900101")).kind).toBe("wrong");
+    expect((await unlock(r.slug, "홍길동")).kind).toBe("ok");
+  });
+
+  it("링크를 재발급하면 예전 slug는 열리지 않는다", async () => {
+    const r = await make();
+    const newSlug = await reissueSlug(db, r.id, now);
+    expect(newSlug).not.toBe(r.slug);
+    expect(await unlock(r.slug, "19900101")).toEqual({ kind: "unavailable" });
+    expect((await unlock(newSlug, "19900101")).kind).toBe("ok");
+    expect((await findReadingById(db, r.id))?.sessionVersion).toBe(2);
+  });
+});
+
+describe("수정", () => {
+  it("처음 발행할 때만 published_at 기록", async () => {
+    const r = await make({ status: "draft" });
+    expect(r.publishedAt).toBeNull();
+    await updateReading(db, r.id, fields({ status: "published" }), later(10));
+    const first = (await findReadingById(db, r.id))!.publishedAt;
+    expect(first).toBe(later(10).toISOString());
+    await updateReading(db, r.id, fields({ status: "hidden" }), later(20));
+    await updateReading(db, r.id, fields({ status: "published" }), later(30));
+    expect((await findReadingById(db, r.id))!.publishedAt).toBe(first);
+  });
+});
+
+describe("Cron: 90일 지난 기록 삭제", () => {
+  it("오래된 기록만 지운다", async () => {
+    const r = await make();
+    await logAccess(db, r.id, "view", meta, new Date("2026-08-01T00:00:00.000Z"));
+    await logAccess(db, r.id, "view", meta, new Date("2026-11-01T00:00:00.000Z"));
+    const deleted = await purgeOldAccessLogs(db, now);
+    expect(deleted).toBeGreaterThanOrEqual(1);
+    const left = await recentAccessLogs(db, r.id);
+    expect(left.map((l) => l.createdAt)).toEqual(["2026-11-01T00:00:00.000Z"]);
+  });
+});
+
+beforeEach(async () => {
+  // 테스트끼리 영향을 주지 않도록 매번 비운다
+  await db.delete(readings).where(eq(readings.customerName, "홍길동"));
+});
