@@ -12,5 +12,7 @@ test-results/
 playwright-report/
 # 실제 고객 정보가 들어 있을 수 있는 샘플(원본 PDF 등)은 커밋하지 않는다
 samples-private/
+# 사업자 작업 지시서 원문 (저장소가 공개라 git 제외. 원문은 두뇌 20-sources/etitoo-work-order-2026-12.md)
+docs/spec.md
 *.pdf
 *.tsbuildinfo

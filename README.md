@@ -4,7 +4,7 @@
 
 - 고객 화면: `/r/{slug}` (slug는 추측할 수 없는 무작위 10자. **출시 후 경로와 도메인을 바꾸지 않는다**)
 - 관리자: `/admin` (풀이 등록·수정, QR 내려받기)
-- 요구사항: [`docs/spec.md`](docs/spec.md) (AI 작업 지시서 v1)
+- 요구사항: `docs/spec.md` (사업자 AI 작업 지시서 v1. 사업자 문서라 저장소에 넣지 않고 로컬에만 둔다)
 - 본문 작성 형식: [`docs/format.md`](docs/format.md)
 
 ## 스택
