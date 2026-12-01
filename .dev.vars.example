@@ -2,3 +2,4 @@
 # 생성 예: openssl rand -base64 48
 SESSION_SECRET=change-me-to-a-random-string-at-least-32-bytes-long
 IP_HASH_SALT=change-me-random-salt
+SITE_URL=http://localhost:5173

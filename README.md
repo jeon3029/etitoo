@@ -15,7 +15,7 @@ Cloudflare Workers · React Router v7 (framework mode, SSR) · TypeScript · Vit
 
 ```sh
 npm install
-cp .dev.vars.example .dev.vars      # SESSION_SECRET(32바이트 이상), IP_HASH_SALT 채우기
+cp .dev.vars.example .dev.vars      # SESSION_SECRET(32바이트 이상), IP_HASH_SALT 채우기. SITE_URL은 로컬 주소
                                     # 예: openssl rand -base64 48
 npm run db:migrate:local            # 로컬 D1에 마이그레이션 적용
 npm run admin:create -- --email you@example.com   # 관리자 계정 (비밀번호는 실행 중 입력)
@@ -52,17 +52,33 @@ npm run lint
 
 처음 E2E를 돌릴 때는 `npx playwright install chromium`이 필요하다.
 
-## 배포 (Phase 7, 아직 안 함)
+## 배포
+
+개발용 주소: https://etitoo.jeon3029-1df.workers.dev (2026-12-01 배포, 지시서 14-1 임시값).
+**운영 도메인이 정해지기 전에는 실제 고객용 QR을 인쇄하지 않는다.** QR에 이 주소가 영구히 들어간다.
+
+처음 한 번 (2026-12-01에 완료):
 
 ```sh
-npx wrangler d1 create etitoo                    # 출력된 database_id를 wrangler.jsonc에 넣기
-npx wrangler secret put SESSION_SECRET           # 32바이트 이상 무작위
-npx wrangler secret put IP_HASH_SALT
-# wrangler.jsonc의 vars.SITE_URL을 운영 주소로 (예: https://saju.etitoo.com)
+npx wrangler d1 create etitoo                    # database_id를 wrangler.jsonc에 넣음
 npm run db:migrate:remote
 npm run deploy
+npx wrangler secret put SESSION_SECRET           # 32바이트 이상 무작위 (openssl rand -base64 48)
+npx wrangler secret put IP_HASH_SALT
 npm run admin:create -- --email <이메일> --remote
 ```
+
+이후 배포:
+
+```sh
+npm run db:migrate:remote                        # 새 마이그레이션이 있을 때
+npm run deploy
+SMOKE_BASE=<주소> SMOKE_EMAIL=<관리자> SMOKE_PASSWORD=<비밀번호> npm run smoke:prod
+```
+
+`smoke:prod`는 운영 주소에서 풀이 등록 → QR 해독 → 휴대폰(WebKit·Chrome 에뮬레이션)으로 열기 → 키 입력 → 열람 → 삭제까지 한 번에 확인한다.
+
+운영 도메인으로 바꿀 때: Cloudflare에서 Worker에 커스텀 도메인 연결 → `wrangler.jsonc`의 `vars.SITE_URL` 변경 → 배포 → `smoke:prod`.
 
 Cron(매일 03:00 KST)이 90일 지난 열람 기록을 지운다. 백업은 D1 Time Travel(30일) + 월 1회 `wrangler d1 export`.
 
@@ -96,3 +112,5 @@ scripts/admin-create.ts     관리자 계정 생성
 - 2026-12-01: 관리자 데이터 요청(`/admin*.data`)은 Worker 입구에서도 세션 서명을 확인해 401을 돌려준다. 각 loader·action의 `requireAdmin()`은 그대로 둔다. (이유: React Router가 loader에 넘기는 URL에서 `.data`를 지워, loader 안에서는 데이터 요청인지 알 수 없음. Worker가 `context.isDataRequest`로도 알려준다)
 - 2026-12-01: 관리자 편집 화면에도 키 해시는 내보내지 않는다.
 - 2026-12-01: 관리자 비밀번호는 10자 이상. 잠긴 계정의 로그인 실패 메시지도 다른 실패와 같다.
+- 2026-12-01: `SITE_URL`은 `wrangler.jsonc`에 배포 주소를, 로컬 주소는 `.dev.vars`에 둔다 (로컬 개발에서는 `.dev.vars`가 덮어씀).
+- 2026-12-01: 배포는 개발용 workers.dev 주소로 먼저 했다 (지시서 14-1 임시값). 운영 도메인 연결과 실제 QR 인쇄 확인은 도메인 결정 후.
