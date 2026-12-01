@@ -1,0 +1,4 @@
+# cp .dev.vars.example .dev.vars 후 값을 채운다. .dev.vars는 커밋하지 않는다.
+# 생성 예: openssl rand -base64 48
+SESSION_SECRET=change-me-to-a-random-string-at-least-32-bytes-long
+IP_HASH_SALT=change-me-random-salt

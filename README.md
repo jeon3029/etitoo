@@ -1,1 +1,98 @@
 # etitoo
+
+사주 팔찌 동봉물의 QR로 들어와 접속 키를 입력하면, 고객이 자신의 사주풀이를 휴대폰 웹 화면으로 보는 서비스.
+
+- 고객 화면: `/r/{slug}` (slug는 추측할 수 없는 무작위 10자. **출시 후 경로와 도메인을 바꾸지 않는다**)
+- 관리자: `/admin` (풀이 등록·수정, QR 내려받기)
+- 요구사항: [`docs/spec.md`](docs/spec.md) (AI 작업 지시서 v1)
+- 본문 작성 형식: [`docs/format.md`](docs/format.md)
+
+## 스택
+
+Cloudflare Workers · React Router v7 (framework mode, SSR) · TypeScript · Vite (`@cloudflare/vite-plugin`) · Tailwind CSS v4 · D1 + Drizzle ORM · Vitest (`@cloudflare/vitest-plugin`) · Playwright
+
+## 로컬 실행
+
+```sh
+npm install
+cp .dev.vars.example .dev.vars      # SESSION_SECRET(32바이트 이상), IP_HASH_SALT 채우기
+                                    # 예: openssl rand -base64 48
+npm run db:migrate:local            # 로컬 D1에 마이그레이션 적용
+npm run admin:create -- --email you@example.com   # 관리자 계정 (비밀번호는 실행 중 입력)
+npm run dev                         # http://localhost:5173
+```
+
+## 마이그레이션
+
+스키마는 `app/server/schema.ts`(Drizzle)가 기준이다.
+
+```sh
+npm run db:generate                 # 스키마 변경 → migrations/에 SQL 생성
+npm run db:migrate:local            # 로컬 적용
+npm run db:migrate:remote           # 운영 적용
+```
+
+## 관리자 계정
+
+회원가입 화면은 없다. 스크립트로만 만든다. 같은 이메일이면 비밀번호를 바꾸고 잠금을 푼다.
+
+```sh
+npm run admin:create -- --email you@example.com            # 로컬 D1
+npm run admin:create -- --email you@example.com --remote   # 운영 D1
+```
+
+## 테스트
+
+```sh
+npm test            # 단위 + D1 통합 테스트 (Workers 런타임에서 실행)
+npm run test:e2e    # Playwright E2E (운영과 같은 빌드를 vite preview로 띄우고, DB는 .wrangler/e2e-state)
+npm run typecheck
+npm run lint
+```
+
+처음 E2E를 돌릴 때는 `npx playwright install chromium`이 필요하다.
+
+## 배포 (Phase 7, 아직 안 함)
+
+```sh
+npx wrangler d1 create etitoo                    # 출력된 database_id를 wrangler.jsonc에 넣기
+npx wrangler secret put SESSION_SECRET           # 32바이트 이상 무작위
+npx wrangler secret put IP_HASH_SALT
+# wrangler.jsonc의 vars.SITE_URL을 운영 주소로 (예: https://saju.etitoo.com)
+npm run db:migrate:remote
+npm run deploy
+npm run admin:create -- --email <이메일> --remote
+```
+
+Cron(매일 03:00 KST)이 90일 지난 열람 기록을 지운다. 백업은 D1 Time Travel(30일) + 월 1회 `wrangler d1 export`.
+
+## 구조
+
+```
+app/
+  routes/reading.tsx        고객 화면 /r/:slug (접근 불가 / 키 입력 / 풀이)
+  routes/admin/*            관리자 화면 (모든 loader·action에서 requireAdmin)
+  components/ReadingView    풀이 화면 (고객·미리보기 공용)
+  components/reading/       ReadingContent: 본문 렌더러와 특수 블록
+  lib/                      순수 로직: 키 정규화, slug, PBKDF2, 잠금 규칙, 서명 토큰
+  server/                   D1 접근, 키 검증 흐름, 관리자 인증, 보안 헤더
+workers/app.ts              Worker 엔트리: 보안 헤더, 관리자 데이터 요청 1차 차단, Cron
+scripts/admin-create.ts     관리자 계정 생성
+```
+
+## 변경 기록
+
+지시서의 [기본값]과 다르게 한 것, 지시서에 없어서 정한 것.
+
+- 2026-12-01: 테스트 패키지를 `@cloudflare/vitest-pool-workers` 대신 `@cloudflare/vitest-plugin`으로 썼다. (이유: 기존 패키지가 이름을 바꾸고 deprecated됨)
+- 2026-12-01: React Router는 지시서대로 v7(7.18.7)에 고정했다. 작업 시점 최신은 v8이다. Vite 7, TypeScript 5.9도 같은 이유로 검증된 조합을 골랐다. (이유: TS 7은 typescript-eslint와 React Router가 아직 지원하지 않음)
+- 2026-12-01: 9.2 풀이 형식은 사업자 샘플 PDF를 기준으로 정했다. 저장 구조(`content_md` 한 칸)는 그대로 두고, 마크다운에 선택형 블록을 더했다. 자세한 내용과 사업자 확인 항목은 `docs/format.md`.
+- 2026-12-01: 포인트 색을 임시값(자주색) 대신 샘플 PDF의 짙은 초록(#1f4a3d) + 테라코타(#a4522e)로 했다. 바탕은 지시서대로 미색. (이유: 사업자가 실제로 쓰는 풀이 디자인)
+- 2026-12-01: 웹폰트(Pretendard, Noto Serif KR)를 CDN이 아니라 npm 패키지로 자체 호스팅한다. 유니코드 범위별로 쪼개져 있어 필요한 글자만 내려받는다. (이유: CSP를 `font-src 'self'`로 좁히고, 고객 화면에서 외부 요청을 없앰)
+- 2026-12-01: 고객 화면 스타일은 화면 폭이 아니라 컨테이너 폭(container query)을 기준으로 한다. (이유: 관리자 화면의 휴대폰 미리보기가 실제 휴대폰과 똑같이 보이도록)
+- 2026-12-01: 인쇄 시 섹션(`#`)마다 새 쪽에서 시작한다. (이유: 샘플 PDF와 같은 흐름)
+- 2026-12-01: 만료일은 날짜로 입력받고, 그날 끝(KST 24:00)까지 열람할 수 있게 저장한다.
+- 2026-12-01: CSRF는 React Router 내장 검사(다른 Origin → 400)와 우리 Origin 검사(Origin 없음 → 403)를 함께 쓴다.
+- 2026-12-01: 관리자 데이터 요청(`/admin*.data`)은 Worker 입구에서도 세션 서명을 확인해 401을 돌려준다. 각 loader·action의 `requireAdmin()`은 그대로 둔다. (이유: React Router가 loader에 넘기는 URL에서 `.data`를 지워, loader 안에서는 데이터 요청인지 알 수 없음. Worker가 `context.isDataRequest`로도 알려준다)
+- 2026-12-01: 관리자 편집 화면에도 키 해시는 내보내지 않는다.
+- 2026-12-01: 관리자 비밀번호는 10자 이상. 잠긴 계정의 로그인 실패 메시지도 다른 실패와 같다.

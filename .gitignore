@@ -1,0 +1,16 @@
+node_modules/
+.env*
+!.dev.vars.example
+.dev.vars
+.wrangler/
+.react-router/
+build/
+dist/
+.DS_Store
+worker-configuration.d.ts
+test-results/
+playwright-report/
+# 실제 고객 정보가 들어 있을 수 있는 샘플(원본 PDF 등)은 커밋하지 않는다
+samples-private/
+*.pdf
+*.tsbuildinfo
