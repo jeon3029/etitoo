@@ -80,6 +80,8 @@ SMOKE_BASE=<주소> SMOKE_EMAIL=<관리자> SMOKE_PASSWORD=<비밀번호> npm ru
 
 운영 도메인으로 바꿀 때: Cloudflare에서 Worker에 커스텀 도메인 연결 → `wrangler.jsonc`의 `vars.SITE_URL` 변경 → 배포 → `smoke:prod`.
 
+**요금제:** 키 검증(PBKDF2 10만 회) 요청은 CPU를 34~78ms 쓴다 (2026-12-01 `wrangler tail`로 실측, 다른 화면은 5~25ms). 무료 플랜 한도(요청당 10ms)를 넘으므로 Workers 유료 플랜이 필요하다 (지시서 기본값).
+
 Cron(매일 03:00 KST)이 90일 지난 열람 기록을 지운다. 백업은 D1 Time Travel(30일) + 월 1회 `wrangler d1 export`.
 
 ## 구조
