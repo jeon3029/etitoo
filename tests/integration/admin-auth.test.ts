@@ -72,9 +72,22 @@ describe("풀이 목록", () => {
       { ...base, customerName: "목록A", status: "draft", orderNo: "X-100" },
       key,
       later(1),
+      env.SESSION_SECRET,
     );
-    await createReading(db, { ...base, customerName: "목록B", status: "published" }, key, later(2));
-    await createReading(db, { ...base, customerName: "목록C_%", status: "hidden" }, key, later(3));
+    await createReading(
+      db,
+      { ...base, customerName: "목록B", status: "published" },
+      key,
+      later(2),
+      env.SESSION_SECRET,
+    );
+    await createReading(
+      db,
+      { ...base, customerName: "목록C_%", status: "hidden" },
+      key,
+      later(3),
+      env.SESSION_SECRET,
+    );
 
     const all = await listReadings(db, { q: "목록", status: "all", page: 1 });
     expect(all.rows.map((r) => r.customerName)).toEqual(["목록C_%", "목록B", "목록A"]);

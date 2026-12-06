@@ -13,6 +13,8 @@ export const readings = sqliteTable(
     adminMemo: text("admin_memo"),
     keyType: text("key_type", { enum: ["birthdate", "name", "custom"] }).notNull(),
     keyHash: text("key_hash").notNull(),
+    /** 관리자 표시용 키 (AES-GCM 암호문, app/lib/key-cipher.ts). 검증에는 쓰지 않는다 */
+    keyEncrypted: text("key_encrypted"),
     keyHint: text("key_hint").notNull(),
     title: text("title").notNull(),
     contentMd: text("content_md").notNull().default(""),

@@ -22,6 +22,7 @@ import {
   KeyValidationError,
   changeReadingKey,
   findReadingById,
+  readKeyForAdmin,
   reissueSlug,
   softDeleteReading,
   unlockReading,
@@ -46,9 +47,11 @@ export async function loader(args: Route.LoaderArgs) {
   const db = getDb(env.DB);
   const reading = await findReadingById(db, args.params.id);
   if (!reading) throw data(null, { status: 404 });
-  const { keyHash: _hash, ...safe } = reading; // 키 해시는 관리자 화면에도 내보내지 않는다
+  // 키 해시와 암호문은 관리자 화면에도 내보내지 않는다. 표시용 키는 서버에서 풀어 관리자에게만 준다
+  const { keyHash: _hash, keyEncrypted: _enc, ...safe } = reading;
   return {
     reading: { ...safe, locked: isLocked(reading.lockedUntil, new Date()) },
+    keyPlain: await readKeyForAdmin(reading, env.SESSION_SECRET),
     logs: await recentAccessLogs(db, reading.id),
     siteUrl: env.SITE_URL,
   };
@@ -79,6 +82,7 @@ export async function action(args: Route.ActionArgs) {
           id,
           { ...key, keyHint: key.keyHint || DEFAULT_KEY_HINTS[key.keyType] },
           now,
+          args.context.cloudflare.env.SESSION_SECRET,
         );
       } catch (e) {
         if (e instanceof KeyValidationError) {
@@ -115,7 +119,7 @@ function confirmSubmit(message: string) {
 }
 
 export default function EditReading({ loaderData, actionData }: Route.ComponentProps) {
-  const { reading, logs, siteUrl } = loaderData;
+  const { reading, logs, siteUrl, keyPlain } = loaderData;
   const [searchParams] = useSearchParams();
   const notice =
     actionData && "notice" in actionData
@@ -145,6 +149,7 @@ export default function EditReading({ loaderData, actionData }: Route.ComponentP
       <KeyChangeCard
         keyType={reading.keyType}
         keyHint={reading.keyHint}
+        keyPlain={keyPlain}
         error={actionData && "keyError" in actionData ? actionData.keyError : undefined}
       />
 
@@ -249,13 +254,16 @@ export default function EditReading({ loaderData, actionData }: Route.ComponentP
 function KeyChangeCard({
   keyType,
   keyHint,
+  keyPlain,
   error,
 }: {
   keyType: KeyType;
   keyHint: string;
+  keyPlain: string | null;
   error?: string;
 }) {
   const [open, setOpen] = useState(Boolean(error));
+  const [shown, setShown] = useState(false);
   const [type, setType] = useState<KeyType>(keyType);
   const [hint, setHint] = useState(keyHint);
   return (
@@ -263,6 +271,23 @@ function KeyChangeCard({
       <p className="text-sm">
         {KEY_TYPE_LABELS[keyType]} · <span className="font-medium text-emerald-800">설정됨</span>
       </p>
+      {keyPlain !== null ? (
+        <div className="mt-2 flex items-center gap-2">
+          <code
+            className="rounded bg-stone-100 px-2 py-1 text-sm tracking-wide"
+            data-testid="key-plain"
+          >
+            {shown ? keyPlain : "•".repeat(Math.min(keyPlain.length, 12))}
+          </code>
+          <Button variant="ghost" onClick={() => setShown(!shown)}>
+            {shown ? "숨기기" : "보기"}
+          </Button>
+        </div>
+      ) : (
+        <p className="mt-2 text-xs text-muted">
+          이전에 설정한 키라 여기서 볼 수 없습니다. [키 변경]으로 다시 정하면 보입니다.
+        </p>
+      )}
       {!open ? (
         <Button className="mt-2" onClick={() => setOpen(true)}>
           키 변경
