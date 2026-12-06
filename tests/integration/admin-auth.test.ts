@@ -66,25 +66,25 @@ describe("풀이 목록", () => {
       keyHint: "",
       expiresAt: null,
     };
-    const key = { keyType: "custom" as const, rawKey: "k" };
+    const key = (k: string) => ({ keyType: "custom" as const, rawKey: k });
     await createReading(
       db,
       { ...base, customerName: "목록A", status: "draft", orderNo: "X-100" },
-      key,
+      key("k1"),
       later(1),
       env.SESSION_SECRET,
     );
     await createReading(
       db,
       { ...base, customerName: "목록B", status: "published" },
-      key,
+      key("k2"),
       later(2),
       env.SESSION_SECRET,
     );
     await createReading(
       db,
       { ...base, customerName: "목록C_%", status: "hidden" },
-      key,
+      key("k3"),
       later(3),
       env.SESSION_SECRET,
     );

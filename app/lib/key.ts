@@ -49,3 +49,16 @@ export function normalizeKey(type: KeyType, raw: string): string | null {
   const compact = base.replace(/\s+/g, "").toLowerCase();
   return compact.length > 0 ? compact : null;
 }
+
+/**
+ * 공용 QR에서 입력한 키를 어떤 종류의 키와도 맞춰 볼 수 있게, 가능한 정규화 결과를 모두 돌려준다.
+ * 예: "1990-01-01" → ["19900101", "1990-01-01"], "홍 길동" → ["홍길동"]
+ */
+export function lookupCandidates(raw: string): string[] {
+  const out = new Set<string>();
+  for (const type of KEY_TYPES) {
+    const normalized = normalizeKey(type, raw);
+    if (normalized !== null) out.add(normalized);
+  }
+  return [...out];
+}

@@ -38,7 +38,8 @@ export async function loader(args: Route.LoaderArgs) {
 export default function ReadingList({ loaderData }: Route.ComponentProps) {
   const { rows, total, page, pageCount, q, status, siteUrl } = loaderData;
   const [searchParams] = useSearchParams();
-  const [qrTarget, setQrTarget] = useState<{ slug: string; customerName: string } | null>(null);
+  // slug가 없으면 공용 QR
+  const [qrTarget, setQrTarget] = useState<{ slug?: string; customerName: string } | null>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
 
   const pageHref = (p: number) => {
@@ -51,6 +52,14 @@ export default function ReadingList({ loaderData }: Route.ComponentProps) {
     <div>
       <div className="flex flex-wrap items-end gap-3">
         <h1 className="mr-auto text-xl font-bold">풀이 목록</h1>
+        <Button
+          onClick={() => {
+            setQrTarget({ customerName: "공용" });
+            dialogRef.current?.showModal();
+          }}
+        >
+          공용 QR
+        </Button>
         <Link
           to="/admin/readings/new"
           className="rounded-md bg-pine px-4 py-2 text-sm font-semibold text-white"
@@ -163,6 +172,12 @@ export default function ReadingList({ loaderData }: Route.ComponentProps) {
         {qrTarget && (
           <>
             <h2 className="mb-3 font-semibold">{qrTarget.customerName} QR 코드</h2>
+            {!qrTarget.slug && (
+              <p className="mb-3 text-xs leading-5 text-muted">
+                모든 고객이 같은 QR을 씁니다. 고객은 자기 접속 키만 입력하면 자기 풀이로 이동합니다.
+                고객별 QR도 그대로 쓸 수 있습니다.
+              </p>
+            )}
             <QrPanel siteUrl={siteUrl} slug={qrTarget.slug} customerName={qrTarget.customerName} />
             <form method="dialog" className="mt-4 text-right">
               <Button type="submit" variant="ghost">

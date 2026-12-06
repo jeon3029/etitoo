@@ -15,6 +15,8 @@ export const readings = sqliteTable(
     keyHash: text("key_hash").notNull(),
     /** 관리자 표시용 키 (AES-GCM 암호문, app/lib/key-cipher.ts). 검증에는 쓰지 않는다 */
     keyEncrypted: text("key_encrypted"),
+    /** 공용 QR에서 키로 풀이를 찾기 위한 값: HMAC(정규화한 키). 삭제되지 않은 풀이끼리 겹치지 않게 앱에서 막는다 */
+    keyLookup: text("key_lookup"),
     keyHint: text("key_hint").notNull(),
     title: text("title").notNull(),
     contentMd: text("content_md").notNull().default(""),
@@ -37,6 +39,7 @@ export const readings = sqliteTable(
     index("readings_customer_name_idx").on(t.customerName),
     index("readings_order_no_idx").on(t.orderNo),
     index("readings_updated_at_idx").on(t.updatedAt),
+    index("readings_key_lookup_idx").on(t.keyLookup),
   ],
 );
 
@@ -62,6 +65,14 @@ export const accessLogs = sqliteTable(
   },
   (t) => [index("access_logs_reading_created_idx").on(t.readingId, t.createdAt)],
 );
+
+/** 공용 QR 키 입력 시도 제한 (IP 해시별 연속 실패 수). id = IP 해시 */
+export const entryThrottle = sqliteTable("entry_throttle", {
+  id: text("id").primaryKey(),
+  failedCount: integer("failed_count").notNull().default(0),
+  lockedUntil: text("locked_until"),
+  updatedAt: text("updated_at").notNull(),
+});
 
 export const appSettings = sqliteTable("app_settings", {
   key: text("key").primaryKey(),

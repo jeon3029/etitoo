@@ -60,3 +60,14 @@ describe("normalizeKey: custom", () => {
     expect(normalizeKey("custom", "lucky7")).toBe("lucky7");
   });
 });
+
+describe("lookupCandidates (공용 QR)", () => {
+  it("생년월일 형식과 그대로 쓴 형식을 모두 만든다", async () => {
+    const { lookupCandidates } = await import("~/lib/key");
+    expect(lookupCandidates("1990-01-01").sort()).toEqual(["1990-01-01", "19900101"]);
+    expect(lookupCandidates("19900101")).toEqual(["19900101"]);
+    expect(lookupCandidates("홍 길동")).toEqual(["홍길동"]);
+    expect(lookupCandidates("Lucky 7")).toEqual(["lucky7"]);
+    expect(lookupCandidates("   ")).toEqual([]);
+  });
+});

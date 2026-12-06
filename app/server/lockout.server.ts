@@ -6,7 +6,7 @@ import type { Db } from "./db.server";
 // 동시에 여러 요청이 와도 횟수가 빠지지 않고, 잠긴 동안에는 갱신되지 않는다.
 // SQLite의 UPDATE에서 SET 식은 모두 갱신 전 값을 본다.
 
-type LockTable = "readings" | "admin_users";
+type LockTable = "readings" | "admin_users" | "entry_throttle";
 
 export type FailureResult =
   | { kind: "locked_already" }
