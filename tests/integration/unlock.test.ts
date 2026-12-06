@@ -1,10 +1,12 @@
 import { env } from "cloudflare:workers";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
+import { hashSecret } from "~/lib/crypto";
 import { isReaderTokenValid } from "~/lib/token";
 import { recentAccessLogs, purgeOldAccessLogs, logAccess } from "~/server/access-log.server";
 import { getDb } from "~/server/db.server";
 import {
+  READER_KEY_ITERATIONS,
   attemptUnlock,
   changeReadingKey,
   createReading,
@@ -56,7 +58,7 @@ describe("풀이 생성", () => {
     const r = await make();
     expect(r.slug).toMatch(/^[A-Za-z0-9]{10}$/);
     expect(r.title).toBe("홍길동님의 사주풀이");
-    expect(r.keyHash.startsWith("pbkdf2$100000$")).toBe(true);
+    expect(r.keyHash.startsWith(`pbkdf2$${READER_KEY_ITERATIONS}$`)).toBe(true);
     expect(JSON.stringify(r)).not.toContain("19900101");
     expect(r.publishedAt).toBe(now.toISOString());
   });
@@ -78,6 +80,16 @@ describe("키 검증", () => {
       const res = await unlock(r.slug, key);
       expect(res.kind).toBe("ok");
     }
+  });
+
+  it("예전 10만 회 해시로 저장된 키도 그대로 열린다", async () => {
+    const r = await make();
+    await db
+      .update(readings)
+      .set({ keyHash: await hashSecret("19900101", 100_000) })
+      .where(eq(readings.id, r.id));
+    expect((await unlock(r.slug, "1990-01-01")).kind).toBe("ok");
+    expect((await unlock(r.slug, "20000101")).kind).toBe("wrong");
   });
 
   it("이름 키: 홍 길동 = 홍길동", async () => {

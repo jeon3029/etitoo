@@ -1,5 +1,5 @@
 import { and, count, desc, eq, isNull, or, sql, type SQL } from "drizzle-orm";
-import { DUMMY_HASH, hashSecret, verifySecret } from "~/lib/crypto";
+import { dummyHash, hashSecret, verifySecret } from "~/lib/crypto";
 import { MAX_KEY_INPUT_LENGTH, normalizeKey, type KeyType } from "~/lib/key";
 import { isLocked, minutesUntilUnlock, remainingAttempts, LOCK_MINUTES } from "~/lib/lockout";
 import { generateUniqueSlug, isSlugFormat } from "~/lib/slug";
@@ -11,6 +11,16 @@ import { recordFailure, recordSuccess } from "./lockout.server";
 import { readings, type Reading, type ReadingStatus } from "./schema";
 
 export const PAGE_SIZE = 30;
+
+/**
+ * 고객 접속 키 해시의 PBKDF2 반복 횟수.
+ * 10만 회면 키 확인 한 번에 CPU 34~78ms(2026-12-01 실측)라 Workers 무료 플랜 한도(10ms)를 넘는다.
+ * 생년월일·이름 키는 가능한 값이 적어 DB가 새면 반복 횟수와 관계없이 풀리므로, 실제 방어는
+ * 추측할 수 없는 slug와 5회 잠금이 맡는다. 그래서 고객 키는 1만 회로 낮춘다. 관리자 비밀번호는 10만 회 유지.
+ * 저장된 해시에 반복 횟수가 들어 있어, 이전 해시도 그대로 검증된다.
+ */
+export const READER_KEY_ITERATIONS = 10_000;
+const READER_DUMMY_HASH = dummyHash(READER_KEY_ITERATIONS);
 
 export function defaultTitle(customerName: string): string {
   return `${customerName}님의 사주풀이`;
@@ -73,7 +83,7 @@ export async function attemptUnlock(
   const { db, secret } = deps;
   const reading = await findReadingBySlug(db, slug);
   if (!reading || !isAccessible(reading, now)) {
-    await verifySecret("dummy", DUMMY_HASH);
+    await verifySecret("dummy", READER_DUMMY_HASH);
     return { kind: "unavailable" };
   }
   if (isLocked(reading.lockedUntil, now)) {
@@ -85,7 +95,7 @@ export async function attemptUnlock(
   const matched =
     normalized !== null
       ? await verifySecret(normalized, reading.keyHash)
-      : (await verifySecret("dummy", DUMMY_HASH), false);
+      : (await verifySecret("dummy", READER_DUMMY_HASH), false);
 
   if (matched) {
     if (!(await recordSuccess(db, "readings", reading.id, now))) {
@@ -181,7 +191,7 @@ async function hashKey(keyType: KeyType, rawKey: string): Promise<string> {
         : "접속 키를 입력해주세요",
     );
   }
-  return hashSecret(normalized);
+  return hashSecret(normalized, READER_KEY_ITERATIONS);
 }
 
 export async function createReading(

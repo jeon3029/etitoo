@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   DUMMY_HASH,
   PBKDF2_ITERATIONS,
+  dummyHash,
   hashSecret,
   sha256Hex,
   timingSafeEqual,
@@ -17,6 +18,14 @@ describe("PBKDF2 해시", () => {
     expect(atob(salt)).toHaveLength(16);
     expect(atob(digest)).toHaveLength(32);
     expect(hash).not.toContain("19900101");
+  });
+
+  it("반복 횟수를 지정할 수 있고, 저장된 횟수로 검증한다", async () => {
+    const hash = await hashSecret("19900101", 10_000);
+    expect(hash.startsWith("pbkdf2$10000$")).toBe(true);
+    expect(await verifySecret("19900101", hash)).toBe(true);
+    expect(await verifySecret("19900102", hash)).toBe(false);
+    expect(dummyHash(10_000).startsWith("pbkdf2$10000$")).toBe(true);
   });
 
   it("같은 값이라도 솔트가 달라 해시가 다르다", async () => {

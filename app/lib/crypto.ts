@@ -1,7 +1,7 @@
 // PBKDF2 해시와 검증. Workers와 Node(관리자 생성 스크립트) 양쪽에서 쓰므로 다른 파일을 import하지 않는다.
 // 저장 형식: pbkdf2$<반복 횟수>$<salt base64>$<hash base64>
 
-export const PBKDF2_ITERATIONS = 100_000; // Workers의 PBKDF2 반복 상한
+export const PBKDF2_ITERATIONS = 100_000; // Workers의 PBKDF2 반복 상한. 관리자 비밀번호에 쓴다
 const SALT_BYTES = 16;
 const HASH_BITS = 256;
 
@@ -55,10 +55,13 @@ async function pbkdf2(
   return new Uint8Array(bits);
 }
 
-export async function hashSecret(secret: string): Promise<string> {
+export async function hashSecret(
+  secret: string,
+  iterations: number = PBKDF2_ITERATIONS,
+): Promise<string> {
   const salt = crypto.getRandomValues(new Uint8Array(SALT_BYTES));
-  const hash = await pbkdf2(secret, salt, PBKDF2_ITERATIONS);
-  return `pbkdf2$${PBKDF2_ITERATIONS}$${bytesToBase64(salt)}$${bytesToBase64(hash)}`;
+  const hash = await pbkdf2(secret, salt, iterations);
+  return `pbkdf2$${iterations}$${bytesToBase64(salt)}$${bytesToBase64(hash)}`;
 }
 
 export async function verifySecret(secret: string, stored: string): Promise<boolean> {
@@ -80,8 +83,12 @@ export async function verifySecret(secret: string, stored: string): Promise<bool
   return timingSafeEqual(actual, expected);
 }
 
-/** 존재하지 않는 대상에도 같은 시간만큼 해시 계산을 하기 위한 더미 값 */
-export const DUMMY_HASH = `pbkdf2$${PBKDF2_ITERATIONS}$AAAAAAAAAAAAAAAAAAAAAA==$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=`;
+/** 존재하지 않는 대상에도 같은 시간만큼 해시 계산을 하기 위한 더미 값 (반복 횟수를 실제 해시와 맞춘다) */
+export function dummyHash(iterations: number): string {
+  return `pbkdf2$${iterations}$AAAAAAAAAAAAAAAAAAAAAA==$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=`;
+}
+
+export const DUMMY_HASH = dummyHash(PBKDF2_ITERATIONS);
 
 export async function sha256Hex(input: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
