@@ -176,7 +176,7 @@ export function ReadingEditor({
                 {KEY_TYPE_LABELS[v.keyType]} ·{" "}
                 <span className="font-medium text-emerald-800">설정됨</span>
                 <span className="ml-2 text-xs text-muted">
-                  키 원문은 다시 볼 수 없습니다. 바꾸려면 오른쪽 [키 변경]을 쓰세요.
+                  키 확인과 변경은 오른쪽 [접속 키]에서 합니다.
                 </span>
               </p>
             )}

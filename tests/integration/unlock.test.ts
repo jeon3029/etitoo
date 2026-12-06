@@ -11,6 +11,7 @@ import {
   changeReadingKey,
   createReading,
   findReadingById,
+  readKeyForAdmin,
   reissueSlug,
   softDeleteReading,
   toPublicReading,
@@ -47,7 +48,7 @@ async function make(
     rawKey: "1990-01-01",
   },
 ): Promise<Reading> {
-  return createReading(db, fields(overrides), key, now);
+  return createReading(db, fields(overrides), key, now, secret);
 }
 
 const unlock = (slug: string, key: string, at = now) =>
@@ -184,12 +185,48 @@ describe("접근 불가", () => {
   });
 });
 
+describe("관리자 표시용 키", () => {
+  it("입력한 키를 암호화해 저장하고 관리자용으로만 풀린다", async () => {
+    const r = await make({}, { keyType: "birthdate", rawKey: " 1990-01-01 " });
+    expect(r.keyEncrypted?.startsWith("v1.")).toBe(true);
+    expect(r.keyEncrypted).not.toContain("1990");
+    expect(await readKeyForAdmin(r, secret)).toBe("1990-01-01");
+    expect(await readKeyForAdmin(r, "another-secret-0123456789abcdef012345")).toBeNull();
+    // 고객에게 나가는 필드에는 없다
+    expect(JSON.stringify(toPublicReading(r))).not.toContain(r.keyEncrypted!);
+  });
+
+  it("키를 바꾸면 표시용 키도 바뀐다", async () => {
+    const r = await make();
+    await changeReadingKey(
+      db,
+      r.id,
+      { keyType: "custom", rawKey: "Lucky 7", keyHint: "" },
+      now,
+      secret,
+    );
+    expect(await readKeyForAdmin((await findReadingById(db, r.id))!, secret)).toBe("Lucky 7");
+  });
+
+  it("예전 풀이(암호문 없음)는 null", async () => {
+    const r = await make();
+    await db.update(readings).set({ keyEncrypted: null }).where(eq(readings.id, r.id));
+    expect(await readKeyForAdmin((await findReadingById(db, r.id))!, secret)).toBeNull();
+  });
+});
+
 describe("키 변경과 링크 재발급", () => {
   it("키를 바꾸면 session_version이 올라 기존 토큰이 무효", async () => {
     const r = await make();
     const res = await unlock(r.slug, "19900101");
     if (res.kind !== "ok") throw new Error();
-    await changeReadingKey(db, r.id, { keyType: "name", rawKey: "홍길동", keyHint: "이름" }, now);
+    await changeReadingKey(
+      db,
+      r.id,
+      { keyType: "name", rawKey: "홍길동", keyHint: "이름" },
+      now,
+      secret,
+    );
     const after = (await findReadingById(db, r.id))!;
     expect(after.sessionVersion).toBe(2);
     expect(await isReaderTokenValid(res.token, after, secret, now)).toBe(false);

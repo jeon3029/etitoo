@@ -1,6 +1,7 @@
 import { and, count, desc, eq, isNull, or, sql, type SQL } from "drizzle-orm";
 import { dummyHash, hashSecret, verifySecret } from "~/lib/crypto";
 import { MAX_KEY_INPUT_LENGTH, normalizeKey, type KeyType } from "~/lib/key";
+import { decryptKey, encryptKey } from "~/lib/key-cipher";
 import { isLocked, minutesUntilUnlock, remainingAttempts, LOCK_MINUTES } from "~/lib/lockout";
 import { generateUniqueSlug, isSlugFormat } from "~/lib/slug";
 import { issueReaderToken } from "~/lib/token";
@@ -194,24 +195,37 @@ async function hashKey(keyType: KeyType, rawKey: string): Promise<string> {
   return hashSecret(normalized, READER_KEY_ITERATIONS);
 }
 
+/** 관리자 화면에서 다시 볼 수 있게 입력한 키를 암호화한다 (검증은 key_hash로만) */
+function encryptKeyForAdmin(rawKey: string, keySecret: string, readingId: string) {
+  return encryptKey(rawKey.normalize("NFC").trim(), keySecret, readingId);
+}
+
+/** 관리자 화면 표시용 키. 키를 다시 설정하기 전(암호문 없음)이거나 풀 수 없으면 null */
+export function readKeyForAdmin(reading: Reading, keySecret: string): Promise<string | null> {
+  return decryptKey(reading.keyEncrypted, keySecret, reading.id);
+}
+
 export async function createReading(
   db: Db,
   fields: ReadingFields,
   key: { keyType: KeyType; rawKey: string },
   now: Date,
+  keySecret: string,
 ): Promise<Reading> {
   const keyHash = await hashKey(key.keyType, key.rawKey);
   const slug = await generateUniqueSlug((s) => slugExists(db, s));
   const nowIso = now.toISOString();
+  const id = crypto.randomUUID();
   const [row] = await db
     .insert(readings)
     .values({
-      id: crypto.randomUUID(),
+      id,
       slug,
       ...fields,
       title: fields.title || defaultTitle(fields.customerName),
       keyType: key.keyType,
       keyHash,
+      keyEncrypted: await encryptKeyForAdmin(key.rawKey, keySecret, id),
       publishedAt: fields.status === "published" ? nowIso : null,
       createdAt: nowIso,
       updatedAt: nowIso,
@@ -243,6 +257,7 @@ export async function changeReadingKey(
   id: string,
   key: { keyType: KeyType; rawKey: string; keyHint: string },
   now: Date,
+  keySecret: string,
 ) {
   const keyHash = await hashKey(key.keyType, key.rawKey);
   await db
@@ -250,6 +265,7 @@ export async function changeReadingKey(
     .set({
       keyType: key.keyType,
       keyHash,
+      keyEncrypted: await encryptKeyForAdmin(key.rawKey, keySecret, id),
       keyHint: key.keyHint,
       sessionVersion: sql`${readings.sessionVersion} + 1`,
       failedCount: 0,
