@@ -36,6 +36,7 @@ export async function action(args: Route.ActionArgs) {
       { ...parsed.fields, keyHint: parsed.fields.keyHint || DEFAULT_KEY_HINTS[key.keyType] },
       key,
       new Date(),
+      args.context.cloudflare.env.SESSION_SECRET,
     );
     return redirect(`/admin/readings/${reading.id}?created=1`);
   } catch (e) {

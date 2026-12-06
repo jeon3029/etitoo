@@ -1,0 +1,1 @@
+ALTER TABLE `readings` ADD `key_encrypted` text;

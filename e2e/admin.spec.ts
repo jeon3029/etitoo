@@ -89,6 +89,11 @@ test.describe("풀이 등록 → 발행 → QR", () => {
     });
     await expect(page.getByRole("status")).toContainText("저장했습니다");
 
+    // 관리자는 설정한 키를 다시 볼 수 있다 (기본은 가림)
+    await expect(page.getByTestId("key-plain")).not.toHaveText("1990-01-01");
+    await page.getByRole("button", { name: "보기", exact: true }).click();
+    await expect(page.getByTestId("key-plain")).toHaveText("1990-01-01");
+
     const [png] = await Promise.all([
       page.waitForEvent("download"),
       page.getByRole("button", { name: "PNG" }).click(),
