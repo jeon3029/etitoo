@@ -19,6 +19,13 @@ if (!BASE || !EMAIL || !PASS) {
   process.exit(1);
 }
 
+// 점검용 키: 실제 고객과 겹치지 않게 1900년대 초의 무작위 날짜 (키는 고객끼리 겹칠 수 없다)
+const keyDate = new Date(Date.UTC(1900, 0, 1) + Math.floor(Math.random() * 3650) * 86400_000);
+const KEY = {
+  compact: keyDate.toISOString().slice(0, 10).replaceAll("-", ""),
+  dotted: keyDate.toISOString().slice(0, 10).replaceAll("-", "."),
+};
+
 const ok = (cond, msg) => {
   if (!cond) throw new Error(`FAIL: ${msg}`);
   console.log(`ok  - ${msg}`);
@@ -43,8 +50,8 @@ for (const [path, code] of [
   }
 }
 ok(
-  (await (await fetch(`${BASE}/robots.txt`)).text()).includes("Disallow: /r/"),
-  "robots.txt Disallow /r/",
+  (await (await fetch(`${BASE}/robots.txt`)).text()).includes("Disallow: /r"),
+  "robots.txt Disallow /r",
 );
 ok(
   ((await fetch(`${BASE}/`)).headers.get("content-security-policy") ?? "").includes(
@@ -74,7 +81,7 @@ try {
   await admin.goto(`${BASE}/admin/readings/new`);
   await admin.getByLabel("고객명 (필수)").fill("배포점검");
   await admin.getByLabel("관리자 메모").fill("smoke-memo-xyz");
-  await admin.getByLabel("키 값").fill("19900101");
+  await admin.getByLabel("키 값").fill(KEY.compact);
   await admin
     .getByPlaceholder("풀이 원고를 붙여넣으세요.")
     .fill("::eyebrow[CHECK / 01]\n# 배포 점검\n첫 줄\n둘째 줄\n\n:::roast\n강조\n:::");
@@ -116,7 +123,7 @@ try {
       `${name} 틀린 키 안내`,
     );
     const t = Date.now();
-    await page.getByRole("textbox").fill("1990.01.01");
+    await page.getByRole("textbox").fill(KEY.dotted);
     await page.getByRole("button", { name: "확인" }).click();
     await page.getByRole("heading", { level: 1 }).waitFor({ timeout: 15_000 });
     ok(

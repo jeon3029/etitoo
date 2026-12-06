@@ -73,3 +73,29 @@ export async function decryptKey(
     return null;
   }
 }
+
+const lookupKeyCache = new Map<string, Promise<CryptoKey>>();
+
+/**
+ * 공용 QR에서 키로 풀이를 찾기 위한 값. HMAC-SHA256(정규화한 키), 16진수.
+ * 비밀값 없이는 DB 값만으로 키를 알아낼 수 없다. 메시지 앞에 용도를 붙여 쿠키 서명과 섞이지 않게 한다.
+ */
+export async function keyLookup(normalized: string, secret: string): Promise<string> {
+  let key = lookupKeyCache.get(secret);
+  if (!key) {
+    key = crypto.subtle.importKey(
+      "raw",
+      new TextEncoder().encode(secret),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["sign"],
+    );
+    lookupKeyCache.set(secret, key);
+  }
+  const sig = await crypto.subtle.sign(
+    "HMAC",
+    await key,
+    new TextEncoder().encode(`etitoo-key-lookup:v1:${normalized}`),
+  );
+  return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}

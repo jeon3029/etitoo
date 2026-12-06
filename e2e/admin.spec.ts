@@ -3,7 +3,7 @@ import jsQR from "jsqr";
 import { readFileSync } from "node:fs";
 import { PNG } from "pngjs";
 import { LOCK_ADMIN } from "./fixtures";
-import { createReading, login } from "./helpers";
+import { birthdate, createReading, login } from "./helpers";
 
 test.describe("관리자 접근 제한", () => {
   test("로그인하지 않으면 모든 /admin 페이지가 로그인 화면으로 간다", async ({ page }) => {
@@ -83,16 +83,16 @@ test.describe("풀이 등록 → 발행 → QR", () => {
     await login(page);
     const created = await createReading(page, {
       customerName: "김 QR",
-      key: "1990-01-01",
+      key: birthdate().dashed,
       orderNo: "QR-001",
       content: "첫 줄\n둘째 줄",
     });
     await expect(page.getByRole("status")).toContainText("저장했습니다");
 
     // 관리자는 설정한 키를 다시 볼 수 있다 (기본은 가림)
-    await expect(page.getByTestId("key-plain")).not.toHaveText("1990-01-01");
+    await expect(page.getByTestId("key-plain")).not.toHaveText(birthdate().dashed);
     await page.getByRole("button", { name: "보기", exact: true }).click();
-    await expect(page.getByTestId("key-plain")).toHaveText("1990-01-01");
+    await expect(page.getByTestId("key-plain")).toHaveText(birthdate().dashed);
 
     const [png] = await Promise.all([
       page.waitForEvent("download"),
@@ -125,7 +125,7 @@ test.describe("풀이 등록 → 발행 → QR", () => {
     await login(page);
     const created = await createReading(page, {
       customerName: "미리보기",
-      key: "19900101",
+      key: birthdate().compact,
       content: "# 섹션\n미리보기 본문",
     });
     await page.goto(`/admin/readings/${created.id}/preview`);
@@ -135,6 +135,20 @@ test.describe("풀이 등록 → 발행 → QR", () => {
     await expect(
       page.getByRole("row").filter({ hasText: "미리보기" }).getByRole("cell").nth(4),
     ).toHaveText("0");
+  });
+
+  test("다른 고객과 같은 키는 저장할 수 없다 (공용 QR 구분)", async ({ page }) => {
+    await login(page);
+    const key = birthdate().compact;
+    await createReading(page, { customerName: "중복원본", key });
+    await page.goto("/admin/readings/new");
+    await page.getByLabel("고객명 (필수)").fill("중복시도");
+    await page.getByLabel("키 값").fill(key);
+    await page.getByRole("button", { name: "저장하고 QR 받기" }).click();
+    await expect(
+      page.getByText("다른 고객의 풀이가 같은 키를 쓰고 있습니다", { exact: false }),
+    ).toBeVisible();
+    await expect(page).toHaveURL(/\/admin\/readings\/new$/);
   });
 
   test("저장하지 않고 나가려 하면 경고", async ({ page }) => {

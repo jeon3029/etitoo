@@ -18,6 +18,28 @@ export function getCookie(request: Request, name: string): string | null {
   return null;
 }
 
+/** 이름이 prefix로 시작하는 쿠키를 모두 돌려준다 */
+export function getCookiesWithPrefix(
+  request: Request,
+  prefix: string,
+): { name: string; value: string }[] {
+  const header = request.headers.get("Cookie");
+  if (!header) return [];
+  const out: { name: string; value: string }[] = [];
+  for (const part of header.split(";")) {
+    const eq = part.indexOf("=");
+    if (eq === -1) continue;
+    const name = part.slice(0, eq).trim();
+    if (!name.startsWith(prefix)) continue;
+    try {
+      out.push({ name, value: decodeURIComponent(part.slice(eq + 1).trim()) });
+    } catch {
+      // 깨진 쿠키는 무시
+    }
+  }
+  return out;
+}
+
 export function serializeCookie(
   name: string,
   value: string,

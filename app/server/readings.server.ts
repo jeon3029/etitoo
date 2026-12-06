@@ -1,7 +1,7 @@
-import { and, count, desc, eq, isNull, or, sql, type SQL } from "drizzle-orm";
+import { and, count, desc, eq, inArray, isNull, ne, or, sql, type SQL } from "drizzle-orm";
 import { dummyHash, hashSecret, verifySecret } from "~/lib/crypto";
-import { MAX_KEY_INPUT_LENGTH, normalizeKey, type KeyType } from "~/lib/key";
-import { decryptKey, encryptKey } from "~/lib/key-cipher";
+import { MAX_KEY_INPUT_LENGTH, lookupCandidates, normalizeKey, type KeyType } from "~/lib/key";
+import { decryptKey, encryptKey, keyLookup } from "~/lib/key-cipher";
 import { isLocked, minutesUntilUnlock, remainingAttempts, LOCK_MINUTES } from "~/lib/lockout";
 import { generateUniqueSlug, isSlugFormat } from "~/lib/slug";
 import { issueReaderToken } from "~/lib/token";
@@ -9,7 +9,7 @@ import { logAccess } from "./access-log.server";
 import type { Db } from "./db.server";
 import type { RequestMeta } from "./http.server";
 import { recordFailure, recordSuccess } from "./lockout.server";
-import { readings, type Reading, type ReadingStatus } from "./schema";
+import { entryThrottle, readings, type Reading, type ReadingStatus } from "./schema";
 
 export const PAGE_SIZE = 30;
 
@@ -183,7 +183,17 @@ export type ReadingFields = {
 
 export class KeyValidationError extends Error {}
 
-async function hashKey(keyType: KeyType, rawKey: string): Promise<string> {
+export const DUPLICATE_KEY_MESSAGE =
+  "다른 고객의 풀이가 같은 키를 쓰고 있습니다. 공용 QR에서 구분할 수 없으니 다른 키를 정해주세요 (예: 이름이나 직접 입력).";
+
+/** 키 검증용 해시와 공용 QR 조회용 값을 만든다. 다른 풀이(삭제 제외)와 키가 겹치면 거부한다. */
+async function prepareKey(
+  db: Db,
+  keyType: KeyType,
+  rawKey: string,
+  keySecret: string,
+  exceptId: string | null,
+): Promise<{ keyHash: string; keyLookup: string }> {
   const normalized = normalizeKey(keyType, rawKey);
   if (normalized === null) {
     throw new KeyValidationError(
@@ -192,7 +202,16 @@ async function hashKey(keyType: KeyType, rawKey: string): Promise<string> {
         : "접속 키를 입력해주세요",
     );
   }
-  return hashSecret(normalized, READER_KEY_ITERATIONS);
+  const lookup = await keyLookup(normalized, keySecret);
+  const conditions = [eq(readings.keyLookup, lookup), isNull(readings.deletedAt)];
+  if (exceptId) conditions.push(ne(readings.id, exceptId));
+  const taken = await db
+    .select({ id: readings.id })
+    .from(readings)
+    .where(and(...conditions))
+    .get();
+  if (taken) throw new KeyValidationError(DUPLICATE_KEY_MESSAGE);
+  return { keyHash: await hashSecret(normalized, READER_KEY_ITERATIONS), keyLookup: lookup };
 }
 
 /** 관리자 화면에서 다시 볼 수 있게 입력한 키를 암호화한다 (검증은 key_hash로만) */
@@ -212,7 +231,13 @@ export async function createReading(
   now: Date,
   keySecret: string,
 ): Promise<Reading> {
-  const keyHash = await hashKey(key.keyType, key.rawKey);
+  const { keyHash, keyLookup: lookup } = await prepareKey(
+    db,
+    key.keyType,
+    key.rawKey,
+    keySecret,
+    null,
+  );
   const slug = await generateUniqueSlug((s) => slugExists(db, s));
   const nowIso = now.toISOString();
   const id = crypto.randomUUID();
@@ -225,6 +250,7 @@ export async function createReading(
       title: fields.title || defaultTitle(fields.customerName),
       keyType: key.keyType,
       keyHash,
+      keyLookup: lookup,
       keyEncrypted: await encryptKeyForAdmin(key.rawKey, keySecret, id),
       publishedAt: fields.status === "published" ? nowIso : null,
       createdAt: nowIso,
@@ -259,12 +285,19 @@ export async function changeReadingKey(
   now: Date,
   keySecret: string,
 ) {
-  const keyHash = await hashKey(key.keyType, key.rawKey);
+  const { keyHash, keyLookup: lookup } = await prepareKey(
+    db,
+    key.keyType,
+    key.rawKey,
+    keySecret,
+    id,
+  );
   await db
     .update(readings)
     .set({
       keyType: key.keyType,
       keyHash,
+      keyLookup: lookup,
       keyEncrypted: await encryptKeyForAdmin(key.rawKey, keySecret, id),
       keyHint: key.keyHint,
       sessionVersion: sql`${readings.sessionVersion} + 1`,
@@ -299,6 +332,98 @@ export async function unlockReading(db: Db, id: string, now: Date) {
 export async function softDeleteReading(db: Db, id: string, now: Date) {
   await db
     .update(readings)
-    .set({ deletedAt: now.toISOString(), updatedAt: now.toISOString() })
+    // 삭제한 풀이의 키는 다른 고객이 다시 쓸 수 있게 풀어 준다
+    .set({ deletedAt: now.toISOString(), updatedAt: now.toISOString(), keyLookup: null })
     .where(eq(readings.id, id));
+}
+
+// ---------- 공용 QR ----------
+
+export type SharedUnlockResult =
+  | { kind: "locked"; minutes: number }
+  | { kind: "wrong"; remaining: number }
+  | { kind: "ok"; slug: string; token: string };
+
+/**
+ * 공용 QR(/r)에서 키만으로 풀이를 찾아 연다.
+ * - 입력을 모든 키 종류로 정규화해 조회값(HMAC)으로 찾고, 찾은 풀이의 해시로 한 번 더 확인한다.
+ * - 풀이를 특정할 수 없으므로 시도 제한은 IP 해시 기준(연속 5회 실패 → 15분)이다.
+ * - 찾지 못한 이유(없음·비공개·만료·겹침)는 구분하지 않는다.
+ */
+export async function attemptSharedUnlock(
+  deps: { db: Db; secret: string },
+  rawKey: string,
+  meta: RequestMeta,
+  now: Date,
+): Promise<SharedUnlockResult> {
+  const { db, secret } = deps;
+  const nowIso = now.toISOString();
+  const throttleId = meta.ipHash ?? "unknown";
+  await db
+    .insert(entryThrottle)
+    .values({ id: throttleId, updatedAt: nowIso })
+    .onConflictDoUpdate({ target: entryThrottle.id, set: { updatedAt: nowIso } });
+  const throttle = await db
+    .select({ lockedUntil: entryThrottle.lockedUntil })
+    .from(entryThrottle)
+    .where(eq(entryThrottle.id, throttleId))
+    .get();
+  if (isLocked(throttle?.lockedUntil ?? null, now)) {
+    return { kind: "locked", minutes: minutesUntilUnlock(throttle!.lockedUntil!, now) };
+  }
+
+  const candidates = rawKey.length <= MAX_KEY_INPUT_LENGTH ? lookupCandidates(rawKey) : [];
+  const lookups = await Promise.all(candidates.map((c) => keyLookup(c, secret)));
+  const matches = lookups.length
+    ? await db
+        .select()
+        .from(readings)
+        .where(and(inArray(readings.keyLookup, lookups), isNull(readings.deletedAt)))
+    : [];
+  const open = matches.filter((r) => isAccessible(r, now));
+  const reading = open.length === 1 ? open[0] : null;
+
+  let matched = false;
+  if (reading) {
+    const normalized = normalizeKey(reading.keyType, rawKey);
+    matched = normalized !== null && (await verifySecret(normalized, reading.keyHash));
+  } else {
+    await verifySecret("dummy", READER_DUMMY_HASH);
+  }
+
+  if (matched && reading) {
+    if (isLocked(reading.lockedUntil, now)) {
+      return { kind: "locked", minutes: minutesUntilUnlock(reading.lockedUntil!, now) };
+    }
+    if (!(await recordSuccess(db, "readings", reading.id, now))) {
+      return { kind: "locked", minutes: LOCK_MINUTES };
+    }
+    await recordSuccess(db, "entry_throttle", throttleId, now);
+    await logAccess(db, reading.id, "unlock_ok", meta, now);
+    return {
+      kind: "ok",
+      slug: reading.slug,
+      token: await issueReaderToken(reading, secret, now),
+    };
+  }
+
+  const failure = await recordFailure(db, "entry_throttle", throttleId, now);
+  if (failure.kind !== "counted") return { kind: "locked", minutes: LOCK_MINUTES };
+  return { kind: "wrong", remaining: remainingAttempts(failure.failedCount) };
+}
+
+/** Cron: 하루 넘게 쓰이지 않은 공용 QR 시도 기록 삭제 */
+export async function purgeEntryThrottle(db: Db, now: Date): Promise<void> {
+  const cutoff = new Date(now.getTime() - 86400_000).toISOString();
+  await db
+    .delete(entryThrottle)
+    .where(
+      and(
+        sql`${entryThrottle.updatedAt} < ${cutoff}`,
+        or(
+          isNull(entryThrottle.lockedUntil),
+          sql`${entryThrottle.lockedUntil} < ${now.toISOString()}`,
+        ),
+      ),
+    );
 }

@@ -2,6 +2,7 @@ import { createRequestHandler } from "react-router";
 import { purgeOldAccessLogs } from "../app/server/access-log.server";
 import { getAdminFromRequest } from "../app/server/admin-auth.server";
 import { getDb } from "../app/server/db.server";
+import { purgeEntryThrottle } from "../app/server/readings.server";
 import { generateNonce, withSecurityHeaders } from "../app/server/http.server";
 
 declare module "react-router" {
@@ -47,6 +48,8 @@ export default {
   },
 
   async scheduled(_controller, env, ctx) {
-    ctx.waitUntil(purgeOldAccessLogs(getDb(env.DB), new Date()));
+    const db = getDb(env.DB);
+    const now = new Date();
+    ctx.waitUntil(Promise.all([purgeOldAccessLogs(db, now), purgeEntryThrottle(db, now)]));
   },
 } satisfies ExportedHandler<Env>;

@@ -10,11 +10,14 @@ async function loadQr() {
   return (mod as unknown as { default?: typeof mod }).default ?? mod;
 }
 
-export function readingUrl(siteUrl: string, slug: string) {
-  return `${siteUrl.replace(/\/+$/, "")}/r/${slug}`;
+/** 고객별 링크. slug가 없으면 공용 QR 주소(/r) */
+export function readingUrl(siteUrl: string, slug?: string) {
+  const base = `${siteUrl.replace(/\/+$/, "")}/r`;
+  return slug ? `${base}/${slug}` : base;
 }
 
-function qrFileName(customerName: string, slug: string, ext: "png" | "svg") {
+function qrFileName(customerName: string, slug: string | undefined, ext: "png" | "svg") {
+  if (!slug) return `etitoo_공용QR.${ext}`;
   const safe = customerName.replace(/[\\/:*?"<>|\s]+/g, "_").slice(0, 40) || "customer";
   return `etitoo_${safe}_${slug}.${ext}`;
 }
@@ -50,7 +53,8 @@ export function QrPanel({
   customerName,
 }: {
   siteUrl: string;
-  slug: string;
+  /** 없으면 모든 고객이 쓰는 공용 QR */
+  slug?: string;
   customerName: string;
 }) {
   const url = readingUrl(siteUrl, slug);

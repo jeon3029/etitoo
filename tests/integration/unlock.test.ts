@@ -7,7 +7,9 @@ import { recentAccessLogs, purgeOldAccessLogs, logAccess } from "~/server/access
 import { getDb } from "~/server/db.server";
 import {
   READER_KEY_ITERATIONS,
+  attemptSharedUnlock,
   attemptUnlock,
+  DUPLICATE_KEY_MESSAGE,
   changeReadingKey,
   createReading,
   findReadingById,
@@ -19,7 +21,7 @@ import {
   updateReading,
   type ReadingFields,
 } from "~/server/readings.server";
-import { readings, type Reading } from "~/server/schema";
+import { entryThrottle, readings, type Reading } from "~/server/schema";
 
 const db = getDb(env.DB);
 const secret = env.SESSION_SECRET;
@@ -101,7 +103,7 @@ describe("키 검증", () => {
 
   it("발급된 쿠키 토큰은 이 풀이에만 유효", async () => {
     const a = await make();
-    const b = await make();
+    const b = await make({}, { keyType: "birthdate", rawKey: "1991-02-02" });
     const res = await unlock(a.slug, "19900101");
     if (res.kind !== "ok") throw new Error("unlock failed");
     expect(await isReaderTokenValid(res.token, a, secret, now)).toBe(true);
@@ -269,7 +271,99 @@ describe("Cron: 90일 지난 기록 삭제", () => {
   });
 });
 
+describe("공용 QR: 키만으로 풀이 찾기", () => {
+  const shared = (key: string, ip = "ip-a", at = now) =>
+    attemptSharedUnlock({ db, secret }, key, { ipHash: ip, userAgent: "vitest" }, at);
+
+  it("생년월일 키는 어떤 형식으로 넣어도 그 풀이로", async () => {
+    const r = await make();
+    await make({}, { keyType: "birthdate", rawKey: "1991-02-02" });
+    for (const key of ["1990-01-01", "1990.01.01", "19900101"]) {
+      const res = await shared(key);
+      expect(res.kind).toBe("ok");
+      if (res.kind === "ok") {
+        expect(res.slug).toBe(r.slug);
+        expect(await isReaderTokenValid(res.token, r, secret, now)).toBe(true);
+      }
+    }
+  });
+
+  it("이름·직접 입력 키", async () => {
+    const byName = await make({}, { keyType: "name", rawKey: "홍길동" });
+    const byCustom = await make({}, { keyType: "custom", rawKey: "Lucky 7" });
+    expect(await shared("홍 길동")).toMatchObject({ kind: "ok", slug: byName.slug });
+    expect(await shared("lucky7")).toMatchObject({ kind: "ok", slug: byCustom.slug });
+  });
+
+  it("다른 풀이와 같은 키는 만들거나 바꿀 수 없고, 삭제하면 다시 쓸 수 있다", async () => {
+    const r = await make();
+    await expect(make()).rejects.toThrow(DUPLICATE_KEY_MESSAGE);
+    // 이름 키 19900101과 생년월일 19900101도 같은 키로 본다
+    await expect(make({}, { keyType: "custom", rawKey: "1990 0101" })).rejects.toThrow(
+      DUPLICATE_KEY_MESSAGE,
+    );
+    const other = await make({}, { keyType: "birthdate", rawKey: "1991-02-02" });
+    await expect(
+      changeReadingKey(
+        db,
+        other.id,
+        { keyType: "birthdate", rawKey: "19900101", keyHint: "" },
+        now,
+        secret,
+      ),
+    ).rejects.toThrow(DUPLICATE_KEY_MESSAGE);
+    // 자기 키로 다시 바꾸는 것은 된다
+    await changeReadingKey(
+      db,
+      r.id,
+      { keyType: "birthdate", rawKey: "1990-01-01", keyHint: "" },
+      now,
+      secret,
+    );
+    await softDeleteReading(db, r.id, now);
+    expect((await make()).slug).toMatch(/^[A-Za-z0-9]{10}$/);
+  });
+
+  it("발행되지 않았거나 삭제·만료된 풀이는 찾지 못한다", async () => {
+    await make({ status: "hidden" });
+    expect(await shared("19900101")).toEqual({ kind: "wrong", remaining: 4 });
+  });
+
+  it("같은 IP에서 5회 틀리면 15분 잠기고, 그동안은 맞는 키도 거부. 다른 IP는 영향 없음", async () => {
+    const r = await make();
+    for (let i = 1; i <= 4; i++) {
+      expect(await shared("20000101")).toEqual({ kind: "wrong", remaining: 5 - i });
+    }
+    expect(await shared("20000101")).toEqual({ kind: "locked", minutes: 15 });
+    expect((await shared("19900101", "ip-a", later(10))).kind).toBe("locked");
+    expect(await shared("19900101", "ip-b")).toMatchObject({ kind: "ok", slug: r.slug });
+    expect(await shared("19900101", "ip-a", later(15))).toMatchObject({ kind: "ok", slug: r.slug });
+  });
+
+  it("성공하면 그 IP의 실패 횟수를 초기화", async () => {
+    await make();
+    await shared("20000101");
+    await shared("20000101");
+    await shared("19900101");
+    expect(await shared("20000101")).toEqual({ kind: "wrong", remaining: 4 });
+  });
+
+  it("풀이가 잠겨 있으면 공용 QR로도 열리지 않는다", async () => {
+    const r = await make();
+    for (let i = 0; i < 5; i++) await unlock(r.slug, "20000101");
+    expect((await shared("19900101", "ip-c")).kind).toBe("locked");
+  });
+
+  it("예전 풀이(조회값 없음)는 공용 QR로 찾지 못하고, 고객별 링크로는 열린다", async () => {
+    const r = await make();
+    await db.update(readings).set({ keyLookup: null }).where(eq(readings.id, r.id));
+    expect((await shared("19900101")).kind).toBe("wrong");
+    expect((await unlock(r.slug, "19900101")).kind).toBe("ok");
+  });
+});
+
 beforeEach(async () => {
   // 테스트끼리 영향을 주지 않도록 매번 비운다
   await db.delete(readings).where(eq(readings.customerName, "홍길동"));
+  await db.delete(entryThrottle);
 });

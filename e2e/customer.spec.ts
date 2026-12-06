@@ -1,5 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
-import { createReading, editAction, enterKey, login, newCustomer } from "./helpers";
+import {
+  birthdate,
+  createReading,
+  editAction,
+  enterKey,
+  login,
+  newCustomer,
+  projectSuffix,
+} from "./helpers";
 
 const UNAVAILABLE = "링크를 열 수 없습니다.";
 
@@ -16,13 +24,14 @@ test.describe("고객 화면", () => {
     page,
     browser,
   }) => {
+    const bd = birthdate();
     const r = await createReading(page, {
       customerName: "홍정상",
-      key: "1990-01-01",
+      key: bd.dashed,
       memo: "관리자비밀메모",
       content: "# 원국\n첫 줄\n둘째 줄\n\n:::roast\n강조 문장\n:::",
     });
-    for (const key of ["1990-01-01", "1990.01.01", "19900101"]) {
+    for (const key of [bd.dashed, bd.dotted, bd.compact]) {
       const { context, page: c } = await newCustomer(browser);
       const res = await c.goto(r.path);
       expect(res?.status()).toBe(200);
@@ -47,8 +56,13 @@ test.describe("고객 화면", () => {
   });
 
   test("이름 키: 홍 길동과 홍길동 모두 열린다", async ({ page, browser }) => {
-    const r = await createReading(page, { customerName: "홍길동", keyType: "name", key: "홍길동" });
-    for (const key of ["홍 길동", "홍길동"]) {
+    const sfx = projectSuffix();
+    const r = await createReading(page, {
+      customerName: "홍길동",
+      keyType: "name",
+      key: `홍길동${sfx}`,
+    });
+    for (const key of [`홍 길동${sfx.toUpperCase()}`, `홍길동${sfx}`]) {
       const { context, page: c } = await newCustomer(browser);
       await c.goto(r.path);
       await expect(c.getByRole("textbox")).toHaveAttribute("inputmode", "text");
@@ -62,9 +76,10 @@ test.describe("고객 화면", () => {
     page,
     browser,
   }) => {
+    const bd = birthdate();
     // 브라우저 프로젝트끼리 같은 DB를 쓰므로 목록 검색용 이름은 매번 다르게
     const name = `잠금${Date.now().toString(36)}`;
-    const r = await createReading(page, { customerName: name, key: "19900101" });
+    const r = await createReading(page, { customerName: name, key: bd.compact });
     const { context, page: c } = await newCustomer(browser);
     await c.goto(r.path);
     for (let i = 1; i <= 4; i++) {
@@ -77,7 +92,7 @@ test.describe("고객 화면", () => {
     await expect(c.getByRole("alert")).toHaveText(
       "입력 시도가 많아 잠시 잠겼습니다. 약 15분 후 다시 시도해주세요.",
     );
-    await enterKey(c, "19900101");
+    await enterKey(c, bd.compact);
     await expect(c.getByRole("alert")).toContainText("잠시 잠겼습니다");
     await c.goto(r.path);
     await expect(c.getByRole("alert")).toContainText("잠시 잠겼습니다");
@@ -91,16 +106,17 @@ test.describe("고객 화면", () => {
     await page.getByRole("button", { name: "잠금 해제" }).click();
     await expect(page.getByRole("status")).toContainText("잠금을 해제했습니다");
 
-    await enterKey(c, "19900101");
+    await enterKey(c, bd.compact);
     await expect(c.getByRole("heading", { level: 1 })).toHaveText(`${name}님의 사주풀이`);
     await context.close();
   });
 
   test("재방문은 키 없이 열리고, 키를 바꾸면 다시 입력해야 한다", async ({ page, browser }) => {
-    const r = await createReading(page, { customerName: "재방문", key: "19900101" });
+    const bd = birthdate();
+    const r = await createReading(page, { customerName: "재방문", key: bd.compact });
     const { context, page: c } = await newCustomer(browser);
     await c.goto(r.path);
-    await enterKey(c, "19900101");
+    await enterKey(c, bd.compact);
     await expect(c.getByRole("heading", { level: 1 })).toHaveText("재방문님의 사주풀이");
 
     const again = await context.newPage();
@@ -117,25 +133,26 @@ test.describe("고객 화면", () => {
     await page.goto(`/admin/readings/${r.id}`);
     await page.getByRole("button", { name: "키 변경" }).click();
     await page.getByLabel("키 종류").last().selectOption("custom");
-    await page.getByLabel("새 키 값").fill("Lucky 7");
+    await page.getByLabel("새 키 값").fill(`Lucky 7${projectSuffix()}`);
     page.once("dialog", (d) => d.accept());
     await page.getByRole("button", { name: "새 키 저장" }).click();
     await expect(page.getByRole("status")).toContainText("접속 키를 바꿨습니다");
 
     await again.reload();
     await expectKeyScreen(again, ["재방문"]);
-    await enterKey(again, "19900101");
+    await enterKey(again, bd.compact);
     await expect(again.getByRole("alert")).toContainText("일치하지 않습니다");
-    await enterKey(again, "lucky7");
+    await enterKey(again, `lucky7${projectSuffix()}`);
     await expect(again.getByRole("heading", { level: 1 })).toHaveText("재방문님의 사주풀이");
     await context.close();
   });
 
   test("링크를 재발급하면 예전 링크는 열리지 않는다", async ({ page, browser }) => {
-    const r = await createReading(page, { customerName: "재발급", key: "19900101" });
+    const bd = birthdate();
+    const r = await createReading(page, { customerName: "재발급", key: bd.compact });
     const { context, page: c } = await newCustomer(browser);
     await c.goto(r.path);
-    await enterKey(c, "19900101");
+    await enterKey(c, bd.compact);
     await expect(c.getByRole("heading", { level: 1 })).toBeVisible();
 
     await editAction(page, r.id, "링크 재발급");
@@ -154,11 +171,11 @@ test.describe("고객 화면", () => {
   });
 
   test("A 고객의 쿠키로 B 고객의 링크를 열 수 없다", async ({ page, browser }) => {
-    const a = await createReading(page, { customerName: "고객에이", key: "19900101" });
-    const b = await createReading(page, { customerName: "고객비", key: "19900101" });
+    const a = await createReading(page, { customerName: "고객에이", key: birthdate("a").compact });
+    const b = await createReading(page, { customerName: "고객비", key: birthdate("b").compact });
     const { context, page: c } = await newCustomer(browser);
     await c.goto(a.path);
-    await enterKey(c, "19900101");
+    await enterKey(c, birthdate("a").compact);
     await expect(c.getByRole("heading", { level: 1 })).toHaveText("고객에이님의 사주풀이");
 
     // A의 쿠키 값을 B 이름으로 복사해도 열리지 않는다
@@ -172,20 +189,23 @@ test.describe("고객 화면", () => {
   test("임시저장·비공개·삭제·만료·없는 링크는 모두 같은 화면 (404)", async ({ page, browser }) => {
     const draft = await createReading(page, {
       customerName: "임시",
-      key: "19900101",
+      key: birthdate("draft").compact,
       status: "draft",
     });
     const hidden = await createReading(page, {
       customerName: "비공개",
-      key: "19900101",
+      key: birthdate("hidden").compact,
       status: "hidden",
     });
     const expired = await createReading(page, {
       customerName: "만료",
-      key: "19900101",
+      key: birthdate("expired").compact,
       expires: "2020-01-01",
     });
-    const deleted = await createReading(page, { customerName: "삭제", key: "19900101" });
+    const deleted = await createReading(page, {
+      customerName: "삭제",
+      key: birthdate("deleted").compact,
+    });
     await editAction(page, deleted.id, "삭제");
     await expect(page).toHaveURL(/\/admin$/);
 
@@ -209,7 +229,8 @@ test.describe("고객 화면", () => {
   });
 
   test("검색 노출 차단과 보안 헤더", async ({ page, request }) => {
-    const r = await createReading(page, { customerName: "헤더", key: "19900101" });
+    const bd = birthdate();
+    const r = await createReading(page, { customerName: "헤더", key: bd.compact });
     for (const path of [r.path, "/r/AAAAAAAAAA", "/admin/login"]) {
       const res = await request.get(path);
       const h = res.headers();
@@ -220,7 +241,7 @@ test.describe("고객 화면", () => {
       expect(h["content-security-policy"], path).toContain("frame-ancestors 'none'");
     }
     const robots = await (await request.get("/robots.txt")).text();
-    expect(robots).toContain("Disallow: /r/");
+    expect(robots).toMatch(/^Disallow: \/r$/m);
     expect(robots).toContain("Disallow: /admin");
   });
 
@@ -228,11 +249,12 @@ test.describe("고객 화면", () => {
     page,
     browser,
   }) => {
+    const bd = birthdate();
     const longTable =
       "| 구분 | 시주 | 일주 | 월주 | 년주 |\n|---|---|---|---|---|\n| 천간 | 壬 정인 | 乙 일간 | 丁 식신 | 甲 겁재 |";
     const r = await createReading(page, {
       customerName: "모바일",
-      key: "19900101",
+      key: bd.compact,
       content: `::eyebrow[SAJU ANALYSIS / 01]\n# 원국 해부\n\n\`\`\`pillars\n時 壬午 임오\n日 乙巳 을사\n月 丁丑 정축\n年 甲戌 갑술\n\`\`\`\n\n${longTable}\n\n아주긴단어가들어간문장아주긴단어가들어간문장아주긴단어가들어간문장아주긴단어가들어간문장\n\n\`\`\`bracelet\n그린 아벤츄린 | 목 | 17 | 성장\n아쿠아마린 | 수 | 11 | 회복\n\`\`\``,
     });
     const { context, page: c } = await newCustomer(browser);
@@ -240,7 +262,7 @@ test.describe("고객 화면", () => {
     c.on("console", (m) => m.type() === "error" && errors.push(m.text()));
     c.on("pageerror", (e) => errors.push(e.message));
     await c.goto(r.path);
-    await enterKey(c, "19900101");
+    await enterKey(c, bd.compact);
     await expect(c.locator(".pillar")).toHaveCount(4);
     await expect(c.locator(".bracelet circle")).toHaveCount(28);
     const overflow = await c.evaluate(
@@ -252,6 +274,58 @@ test.describe("고객 화면", () => {
       .evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
     expect(fontSize).toBeGreaterThanOrEqual(17);
     expect(errors).toEqual([]);
+    await context.close();
+  });
+});
+
+test.describe("공용 QR (/r)", () => {
+  test.beforeEach(async ({ page }) => login(page));
+
+  test("키만 넣으면 자기 풀이로 이동하고, 다시 들어오면 바로 열린다", async ({ page, browser }) => {
+    const mine = birthdate("mine");
+    const other = birthdate("other");
+    const r = await createReading(page, { customerName: "공용본인", key: mine.dashed });
+    await createReading(page, { customerName: "공용타인", key: other.dashed });
+
+    const { context, page: c } = await newCustomer(browser);
+    const res = await c.goto("/r");
+    expect(res?.status()).toBe(200);
+    await expectKeyScreen(c, ["공용본인", "공용타인"]);
+
+    await enterKey(c, "19000101");
+    await expect(c.getByRole("alert")).toContainText("일치하지 않습니다");
+    await enterKey(c, mine.dotted);
+    await expect(c).toHaveURL(new RegExp(`${r.path}$`));
+    await expect(c.getByRole("heading", { level: 1 })).toHaveText("공용본인님의 사주풀이");
+
+    // 같은 기기로 공용 QR에 다시 들어오면 키 없이 자기 풀이로
+    const again = await context.newPage();
+    await again.goto("/r");
+    await expect(again).toHaveURL(new RegExp(`${r.path}$`));
+    await expect(again.getByRole("heading", { level: 1 })).toHaveText("공용본인님의 사주풀이");
+    await context.close();
+  });
+
+  test("이름 키와 비공개 풀이", async ({ page, browser }) => {
+    const sfx = projectSuffix();
+    await createReading(page, {
+      customerName: "공용이름",
+      keyType: "name",
+      key: `공용 이름${sfx}`,
+    });
+    const hiddenKey = birthdate("hidden");
+    await createReading(page, {
+      customerName: "공용비공개",
+      key: hiddenKey.compact,
+      status: "hidden",
+    });
+
+    const { context, page: c } = await newCustomer(browser);
+    await c.goto("/r");
+    await enterKey(c, hiddenKey.compact);
+    await expect(c.getByRole("alert")).toContainText("일치하지 않습니다");
+    await enterKey(c, `공용이름${sfx.toUpperCase()}`);
+    await expect(c.getByRole("heading", { level: 1 })).toHaveText("공용이름님의 사주풀이");
     await context.close();
   });
 });

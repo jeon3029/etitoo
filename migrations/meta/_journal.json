@@ -15,6 +15,13 @@
       "when": 1796557094821,
       "tag": "0001_admin_key_view",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1796560071337,
+      "tag": "0002_shared_qr",
+      "breakpoints": true
     }
   ]
 }
