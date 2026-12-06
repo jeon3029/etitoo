@@ -1,0 +1,7 @@
+build/
+.react-router/
+.wrangler/
+migrations/meta/
+worker-configuration.d.ts
+package-lock.json
+docs/spec.md

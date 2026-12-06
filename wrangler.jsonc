@@ -1,0 +1,24 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "etitoo",
+  "main": "./workers/app.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  // QR에 들어갈 기본 주소. 지금은 개발용 workers.dev 주소다 (지시서 14-1 임시값).
+  // 운영 도메인이 정해지면 바꾼다. 실제 고객용 QR은 운영 도메인으로 바꾼 뒤에 인쇄한다.
+  // 로컬 개발은 .dev.vars의 SITE_URL이 이 값을 덮어쓴다.
+  "vars": {
+    "SITE_URL": "https://etitoo.jeon3029-1df.workers.dev",
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "etitoo",
+      "database_id": "6861bdbb-36dc-429a-9cec-7a1649840f25",
+      "migrations_dir": "migrations",
+    },
+  ],
+  // 매일 03:00 KST: 90일 지난 열람 기록 삭제
+  "triggers": { "crons": ["0 18 * * *"] },
+}
