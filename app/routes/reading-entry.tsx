@@ -74,12 +74,5 @@ export default function ReadingEntry({ actionData }: Route.ComponentProps) {
       ? wrongKeyMessage(actionData.remaining)
       : lockedMessage(actionData.minutes)
     : null;
-  return (
-    <KeyEntry
-      hint="안내받은 접속 키를 입력해주세요"
-      subHint="생년월일이면 8자리 숫자 (예: 19900101)"
-      numeric={false}
-      message={message}
-    />
-  );
+  return <KeyEntry hint="안내받은 접속 키를 입력해주세요" numeric={false} message={message} />;
 }
